@@ -423,7 +423,9 @@ run first, then for real. The script stops what listens on a port from the
 main checkout or a named worktree, removes the named worktrees that are
 merged and have nothing uncommitted, and deletes their merged branches. A
 worktree that a background session starts in is kept, and the session named:
-with its folder gone it could not be started again. The script never forces a removal and never touches a worktree it was not given by name.
+with its folder gone it could not be started again. Claude Code's own
+processes are never stopped: a worktree a session is at work in is kept. The
+script never forces a removal and never touches a worktree it was not given by name.
 
 The script needs Python 3 and reads `/proc`, so it runs on Linux only.
 Everything else here works wherever Claude Code does.

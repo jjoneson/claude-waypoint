@@ -13,7 +13,8 @@ Servers. A process that listens on a TCP port is stopped (SIGTERM, then
 SIGKILL after five seconds) when its working directory is in the main
 checkout or in a named worktree: a review page, a dev server, an app left
 running after a try-out. `--keep-servers` leaves them. This command's own
-ancestors are never touched.
+ancestors are never touched, and neither is Claude Code itself: a session
+listens on a port too.
 
 Worktrees. A named one is removed, with whatever still runs in it stopped
 first and its branch deleted (`git branch -d`: merged only), when
@@ -24,6 +25,7 @@ first and its branch deleted (`git branch -d`: merged only), when
     worktree may be given links to the main checkout's ignored folders (data,
     a virtual environment), and they are taken away first, the links only;
   - it is not locked, and this command does not run inside it;
+  - no Claude Code session is at work in it;
   - no background session starts in it. Such a session (one sent to the
     background while it worked in the worktree) has the worktree as its
     folder, and with the folder gone it can't be started again. It is named;
@@ -72,15 +74,55 @@ def processes() -> dict[int, dict]:
             ppid = int(next(line.split()[1] for line in (entry / "status").read_text().splitlines() if line.startswith("PPid:")))
         except (OSError, StopIteration, ValueError):
             continue
-        out[int(entry.name)] = {"pid": int(entry.name), "ppid": ppid, "cmd": cmd, "cwd": cwd}
+        try:
+            exe = os.readlink(entry / "exe")
+        except OSError:
+            exe = ""
+        try:                     # the start time: the 22nd field, counted after the name in brackets
+            start = (entry / "stat").read_text().rpartition(")")[2].split()[19]
+        except (OSError, IndexError):
+            start = ""
+        out[int(entry.name)] = {"pid": int(entry.name), "ppid": ppid, "cmd": cmd, "cwd": cwd, "exe": exe, "start": start}
     return out
+
+
+def claude_home() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def recorded_sessions() -> set[tuple[int, str]]:
+    """The running sessions Claude Code has on record: pid and when the process started (a pid is used again)."""
+    out = set()
+    for file in claude_home().glob("sessions/*.json"):
+        try:
+            said = json.loads(file.read_text())
+            out.add((int(said["pid"]), str(said["procStart"])))
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+def is_claude(proc: dict, recorded: set[tuple[int, str]]) -> bool:
+    """Whether a process is Claude Code itself: a session, a background one, its background service.
+
+    By the program it runs rather than its command line alone: a background
+    session's is `.../claude/versions/<number> --resume ...`. A session
+    listens on a port of its own, so it looks like a server, and it works in
+    the worktree; stopping it would end someone's conversation.
+    """
+    if (proc["pid"], proc["start"]) in recorded:
+        return True
+    programs = [Path(proc["exe"].removesuffix(" (deleted)"))] + [Path(c) for c in proc["cmd"][:1]]
+    if any(p.name in ("claude", "claude.exe") or p.parts[-3:-1] == ("claude", "versions") for p in programs):
+        return True
+    # Run by node: the script is the claude command or lies in its package.
+    return any(Path(c).name == "claude" or "@anthropic-ai/claude-code" in c for c in proc["cmd"][1:2])
 
 
 def background_sessions() -> list[dict]:
     """The background sessions Claude Code has on record: id, name, state and the folder each starts in."""
-    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     out = []
-    for file in sorted(home.glob("jobs/*/state.json")):
+    for file in sorted(claude_home().glob("jobs/*/state.json")):
         try:
             job = json.loads(file.read_text())
             out.append({"id": file.parent.name, "name": job.get("name") or "", "state": job.get("state") or "?", "cwd": Path(job["cwd"])})
@@ -158,6 +200,7 @@ def main() -> int:
         pid = all_procs[pid]["ppid"]
     lines = []
     sessions = background_sessions()
+    recorded = recorded_sessions()
 
     def describe(pids: list[int]) -> str:
         return ", ".join(f"pid {p} ({' '.join(all_procs[p]['cmd'])[:70]})" for p in pids if p in all_procs)
@@ -169,7 +212,9 @@ def main() -> int:
             continue
         what = f"the server on {', '.join(sorted(set(where)))}: pid {pid}, {' '.join(proc['cmd'])[:90]} (in {proc['cwd']})"
         other = next((n for n, (p, _) in trees.items() if inside(proc["cwd"], p) and p not in named), None)
-        if other or args.keep_servers:
+        if is_claude(proc, recorded):
+            lines.append(f"left {what}: it is Claude Code, not a server of the phase")
+        elif other or args.keep_servers:
             lines.append(f"left {what}" + (f": the worktree {other} is not named" if other else ""))
         elif not args.apply:
             lines.append(f"would stop {what}")
@@ -206,6 +251,10 @@ def main() -> int:
             lines.append(f"kept {name}: {len(changes)} uncommitted change(s) ({', '.join(changes[:3])}{' ...' if len(changes) > 3 else ''})")
             continue
         running = [p for p, proc in all_procs.items() if inside(proc["cwd"], path) and p not in mine]
+        claudes = [p for p in running if is_claude(all_procs[p], recorded)]
+        if claudes:
+            lines.append(f"kept {name}: Claude Code is at work in it: {describe(claudes)} (leave the worktree or end that session first)")
+            continue
         note = f", stopping {describe(running)}" if running else ""
         if not args.apply:
             lines.append(f"would remove {name} ({branch or 'detached'}){note}")

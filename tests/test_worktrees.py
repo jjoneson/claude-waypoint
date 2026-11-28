@@ -5,9 +5,12 @@ with a made-up Claude Code folder beside them.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -75,6 +78,89 @@ class Cleanup(Repos):
         for n, text in enumerate(("{", "[]", "{}", '{"cwd": 3}', "null")):
             self.job(f"aaaa000{n}", text)
         self.assertIn("would remove wt", self.clean())
+
+
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("ss"), "needs /proc and ss")
+class ClaudeProcesses(Repos):
+    """Real processes, with the names and records that Claude Code's have."""
+
+    def start(self, *args, cwd=None, **how):
+        p = subprocess.Popen(args, cwd=cwd or self.tree, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **how)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        threading.Thread(target=p.wait, daemon=True).start()     # else a stopped one stays in /proc, as this one's child
+        return p
+
+    def server(self, name, cwd=None):
+        """A process that listens, under a command name of its own."""
+        code = "import socket, time; s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(); time.sleep(60)"
+        p = self.start(name, "-c", code, cwd=cwd, executable=sys.executable)
+        for _ in range(50):
+            if f"pid={p.pid}," in subprocess.run(["ss", "-ltnpH"], capture_output=True, text=True).stdout:
+                return p
+            time.sleep(0.1)
+        self.fail("the server did not start")
+
+    def clean(self, *args):
+        return self.run_script("cleanup/cleanup.py", "--apply", *args, "wt").stdout
+
+    def assertKept(self, p, said):
+        self.assertIsNone(p.poll(), said)
+        self.assertTrue(self.tree.exists(), said)
+        self.assertIn(f"Claude Code is at work in it: pid {p.pid}", said)
+
+    def test_a_session_that_listens_is_neither_stopped_nor_its_worktree_removed(self):
+        p = self.server("claude")
+        said = self.clean()
+        self.assertKept(p, said)
+        self.assertIn("it is Claude Code, not a server of the phase", said)
+
+    def test_a_session_in_the_main_checkout_is_not_stopped(self):
+        p = self.server("claude", cwd=self.repo)
+        said = self.clean()
+        self.assertIsNone(p.poll(), said)
+        self.assertIn("removed wt", said)
+
+    def test_a_background_session_is_known_by_its_program(self):
+        program = self.ws.parent / "share" / "claude" / "versions" / "9.9.9"
+        program.parent.mkdir(parents=True)
+        shutil.copy(os.path.realpath(shutil.which("bash")), program)
+        p = self.start("anything", "-c", "read x; :", executable=str(program), stdin=subprocess.PIPE)
+        self.addCleanup(p.stdin.close)
+        self.assertKept(p, self.clean("--keep-servers"))
+        program.unlink()         # an update takes the running version away
+        self.assertKept(p, self.clean("--keep-servers"))
+
+    def test_a_session_run_by_node_is_known_by_its_script(self):
+        p = self.start("node", "-c", "import time; time.sleep(60)  # ", executable=sys.executable)
+        p2 = self.start("node", str(self.script("@anthropic-ai/claude-code/cli.js")), executable=sys.executable)
+        said = self.clean("--keep-servers")
+        self.assertIsNone(p2.poll(), said)
+        self.assertIn(f"pid {p2.pid}", said)
+        self.assertNotIn(f"pid {p.pid} ", said)
+
+    def script(self, path):
+        file = self.ws.parent / "node_modules" / path
+        file.parent.mkdir(parents=True)
+        file.write_text("import time; time.sleep(60)")
+        return file
+
+    def test_a_recorded_session_is_kept_and_a_record_of_an_earlier_process_is_not_believed(self):
+        p = self.start("sleep", "60")
+        stat = Path(f"/proc/{p.pid}/stat").read_text().rpartition(")")[2].split()
+        (self.config / "sessions").mkdir()
+        record = self.config / "sessions" / f"{p.pid}.json"
+        record.write_text(json.dumps({"pid": p.pid, "procStart": stat[19]}))
+        self.assertKept(p, self.clean())
+        record.write_text(json.dumps({"pid": p.pid, "procStart": "1"}))
+        self.assertIn("removed wt", self.clean())
+        self.assertIsNotNone(p.wait(5))
+
+    def test_the_phases_own_server_is_still_stopped(self):
+        p = self.server("page-server")
+        said = self.clean()
+        self.assertIsNotNone(p.wait(5))
+        self.assertIn("stopped the server", said)
+        self.assertIn("removed wt", said)
 
 
 class TrustCheck(Repos):
