@@ -23,7 +23,11 @@ first and its branch deleted (`git branch -d`: merged only), when
   - it has nothing uncommitted. Untracked symbolic links do not count: a
     worktree may be given links to the main checkout's ignored folders (data,
     a virtual environment), and they are taken away first, the links only;
-  - it is not locked, and this command does not run inside it.
+  - it is not locked, and this command does not run inside it;
+  - no background session starts in it. Such a session (one sent to the
+    background while it worked in the worktree) has the worktree as its
+    folder, and with the folder gone it can't be started again. It is named;
+    `claude rm <id>` takes it off the list and keeps its conversation.
 
 Otherwise it is kept and the reason is said. `git worktree remove` is never
 forced. Linux only (/proc).
@@ -32,6 +36,7 @@ forced. Linux only (/proc).
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import signal
 import subprocess
@@ -68,6 +73,19 @@ def processes() -> dict[int, dict]:
         except (OSError, StopIteration, ValueError):
             continue
         out[int(entry.name)] = {"pid": int(entry.name), "ppid": ppid, "cmd": cmd, "cwd": cwd}
+    return out
+
+
+def background_sessions() -> list[dict]:
+    """The background sessions Claude Code has on record: id, name, state and the folder each starts in."""
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    out = []
+    for file in sorted(home.glob("jobs/*/state.json")):
+        try:
+            job = json.loads(file.read_text())
+            out.append({"id": file.parent.name, "name": job.get("name") or "", "state": job.get("state") or "?", "cwd": Path(job["cwd"])})
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue             # not a record this reads: it can't be said where that session starts
     return out
 
 
@@ -139,6 +157,7 @@ def main() -> int:
         mine.add(pid)
         pid = all_procs[pid]["ppid"]
     lines = []
+    sessions = background_sessions()
 
     def describe(pids: list[int]) -> str:
         return ", ".join(f"pid {p} ({' '.join(all_procs[p]['cmd'])[:70]})" for p in pids if p in all_procs)
@@ -167,6 +186,13 @@ def main() -> int:
             continue
         if "locked" in info:
             lines.append(f"kept {name}: locked")
+            continue
+        starts_here = [s for s in sessions if inside(s["cwd"].resolve(), path.resolve())]
+        if starts_here:
+            who = ", ".join(f"{s['id']} ({s['name']}, {s['state']})" for s in starts_here)
+            rm = "; ".join(f"claude rm {s['id']}" for s in starts_here)
+            lines.append(f"kept {name}: background session {who} starts there and could not be started again without it "
+                         f"(when it is no longer wanted: {rm}, which keeps the conversation)")
             continue
         if not head or not git_ok(repo, "merge-base", "--is-ancestor", head, base):
             ahead = git(repo, "rev-list", "--count", f"{base}..{head}", check=False) or "?"

@@ -46,19 +46,27 @@ the first of these that gives one:
    started right away, so the Plans pane shows it: the heading becomes
    `### N. Name: in progress`, the header gets `status: active` and `updated`
    gets today's date.
-5. **Do the phase,** following CLAUDE.md. Find your way from its area table
+5. **Before entering a worktree, check that its repo is trusted.** Where the
+   phase will work in a git worktree, made now or standing already, run
+   `python3 "${CLAUDE_SKILL_DIR}/trustcheck.py" <the repo's folder>`. Trust in
+   a folder above a repo does not reach into it, and a session working in a
+   worktree of an untrusted repo can't be sent to the background. If it says
+   the repo is not trusted, give the user the command it prints, then go on:
+   the work itself is not stopped by it. Never give the trust yourself: it is
+   the user's to give.
+6. **Do the phase,** following CLAUDE.md. Find your way from its area table
    and `docs/architecture.md` where the project has them, and send a `scout`
    agent for a map of code you don't know. Work towards the phase's "Done
    when" and run what its "Proved by" names, through a `checker` agent where
    a check's output is long. Stay inside the phase: anything out of scope
    goes under Open questions, or becomes a later phase, rather than being done
    now.
-6. **If the user's eyes are the proof** (a screenshot, a try-out), stop and
+7. **If the user's eyes are the proof** (a screenshot, a try-out), stop and
    ask for their verdict, then record it under Decisions as theirs. Before
-   you ask, log the time so far with the command in step 7's last point: the
+   you ask, log the time so far with the command in step 8's last point: the
    plan then shows what is left while it waits. The wait itself is not
    counted, and logging again later adds only what is new.
-7. **Finish by updating the plan:**
+8. **Finish by updating the plan:**
    - the heading becomes `done`, with the commit if there is one:
      `### N. Name: done (commit abc1234)`;
    - **Notes:** what changed, the files touched, the checks run and their
@@ -79,7 +87,7 @@ the first of these that gives one:
      that estimate and run the script once more.
 
    Commit only if the user asked for commits.
-8. **Clear up, where the user has asked for it.** If the user, the project's
+9. **Clear up, where the user has asked for it.** If the user, the project's
    CLAUDE.md or your memory says to clear up at the end of every phase, do
    what the cleanup skill describes once the phase is done (after the user's
    verdict, when their eyes are the proof): merge the phase's branch into the
@@ -87,7 +95,7 @@ the first of these that gives one:
    worktree. Without that standing word, do none of it: say in the report
    that `/cleanup` (this plugin's `cleanup` skill) does it. A phase that is
    not done is left as it is.
-9. **Report and stop.** Say what was done, how it was proved, how long the
+10. **Report and stop.** Say what was done, how it was proved, how long the
    phase took and what the plan is now taken to need (the script's figures,
    as it printed them), what's waiting on the user, and the next step: `/next-phase <name>`, or the Plans pane's
    "Clear context, start phase N" button (the waypoint mod clears the

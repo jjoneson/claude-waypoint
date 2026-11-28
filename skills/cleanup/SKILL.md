@@ -51,6 +51,10 @@ long as the steps below hold.
    `git branch -d`).
 5. **Apply:** the same command with `--apply`. It never forces a removal and
    deletes only merged branches; it says why it kept what it kept.
+   One it keeps for a background session is kept because that session could
+   not be started again without its folder: ask the user whether they still
+   want it. `claude rm <id>` takes it off the list and keeps its conversation
+   (where that is safe it removes the worktree too); don't run it unasked.
 6. **If a kill is refused** by the permission system (it can refuse kills of
    processes an earlier session started), do not work round it: give the user
    the one command to type, `! kill <pid>`, and carry on with the rest.

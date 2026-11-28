@@ -421,8 +421,9 @@ the phase's branch and the base branch (where the repo has a remote), merges
 fast-forward only, pushes again, then runs `skills/cleanup/cleanup.py`: a dry
 run first, then for real. The script stops what listens on a port from the
 main checkout or a named worktree, removes the named worktrees that are
-merged and have nothing uncommitted, and deletes their merged branches. It
-never forces a removal and never touches a worktree it was not given by name.
+merged and have nothing uncommitted, and deletes their merged branches. A
+worktree that a background session starts in is kept, and the session named:
+with its folder gone it could not be started again. The script never forces a removal and never touches a worktree it was not given by name.
 
 The script needs Python 3 and reads `/proc`, so it runs on Linux only.
 Everything else here works wherever Claude Code does.
@@ -431,12 +432,22 @@ The phase skill does this clean-up by itself at the end of a phase only when
 you have said so, for example with a line in the project's `CLAUDE.md`:
 "clean up at the end of every phase". Otherwise it tells you the command.
 
+## Worktrees and the background
+
+Claude Code asks for trust repo by repo. Trust in a folder that holds several
+repositories does not reach into them, so a session started there that works
+in a worktree of one of them can't be sent to the background until that repo
+is trusted: it ends as "couldn't start in the background". Run `claude` once
+in the repo's main checkout and accept the prompt. Its worktrees are covered
+by that too. The phase skill checks before it enters a worktree
+(`skills/phase/trustcheck.py`, which only reads) and tells you the command.
+
 ## Working on the mod
 
 ```
 claude plugin validate .     # the manifests and the hooks module, as the engine reads them
 claude plugin test .         # the mod's tests in tests/
-python3 -m unittest discover -s tests -p 'test_*.py'    # the import check's and the estimate's tests
+python3 -m unittest discover -s tests -p 'test_*.py'    # the scripts' tests
 claude --plugin-dir .        # a session with this folder's copy loaded
 ```
 
@@ -444,7 +455,8 @@ claude --plugin-dir .        # a session with this folder's copy loaded
 - `hooks/plans.ts`: reading a plan file; no engine calls, so it is easy to test.
 - `types/index.d.ts`: what the mod keeps in the session's state.
 - `skills/`: the six skills, plain Markdown; `skills/map/layercheck.py` is the import
-  check and `skills/plan/estimate.py` keeps the time estimate.
+  check, `skills/plan/estimate.py` keeps the time estimate and
+  `skills/phase/trustcheck.py` says whether a repo is trusted.
 - `agents/`: the two agent types.
 
 ## Licence
